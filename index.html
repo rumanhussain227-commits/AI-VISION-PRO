@@ -1,0 +1,908 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Neural Insight Pro</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --cyber-900: #0a0e1a;
+      --cyber-800: #0f1629;
+      --cyber-700: #1a2340;
+      --neon-green: #00ff88;
+      --neon-red: #ff3366;
+      --neon-blue: #00d4ff;
+      --gray-400: #9ca3af;
+      --gray-500: #6b7280;
+      --gray-600: #4b5563;
+      --gray-700: #374151;
+    }
+
+    body {
+      background: var(--cyber-900);
+      color: #f3f4f6;
+      font-family: 'JetBrains Mono', monospace;
+      min-height: 100vh;
+      padding: 16px;
+    }
+
+    .app { max-width: 1280px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+
+    /* Header */
+    header { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; }
+    header h1 { font-size: 1.2rem; font-weight: 700; letter-spacing: 0.15em; color: var(--neon-blue); text-transform: uppercase; }
+    header p { font-size: 0.7rem; color: var(--gray-500); letter-spacing: 0.1em; margin-top: 2px; }
+    .header-right { display: flex; align-items: center; gap: 12px; }
+
+    .badge {
+      font-size: 0.7rem; padding: 3px 10px; border-radius: 4px;
+      border: 1px solid var(--gray-600); color: var(--gray-500);
+    }
+    .badge.ready { border-color: var(--neon-green); color: var(--neon-green); }
+
+    .rec-indicator {
+      display: none; align-items: center; gap: 6px;
+      font-size: 0.7rem; color: var(--neon-red);
+      animation: pulse 1s infinite;
+    }
+    .rec-indicator.active { display: flex; }
+    .rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--neon-red); }
+
+    /* Main grid */
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+    @media (min-width: 1024px) {
+      .main-grid { grid-template-columns: 2fr 1fr; }
+    }
+
+    /* Panel */
+    .panel {
+      background: var(--cyber-800);
+      border: 1px solid rgba(55,65,81,0.5);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    /* Camera */
+    .camera-wrap {
+      position: relative; overflow: hidden; border-radius: 12px;
+      border: 1px solid var(--neon-green);
+      box-shadow: 0 0 8px rgba(0,255,136,0.2), inset 0 0 8px rgba(0,255,136,0.05);
+      transition: border-color 0.3s, box-shadow 0.3s;
+      background: #000;
+      min-height: 300px;
+    }
+    .camera-wrap.threat {
+      border-color: var(--neon-red);
+      box-shadow: 0 0 16px rgba(255,51,102,0.4), inset 0 0 8px rgba(255,51,102,0.1);
+    }
+    #video { width: 100%; display: block; border-radius: 10px; }
+    #canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border-radius: 10px; pointer-events: none; }
+
+    .scan-line {
+      position: absolute; inset: 0; pointer-events: none; z-index: 5;
+      background: repeating-linear-gradient(transparent, transparent 2px, rgba(0,212,255,0.015) 2px, rgba(0,212,255,0.015) 4px);
+    }
+
+    .hud-tl { position: absolute; top: 8px; left: 10px; font-size: 0.65rem; color: var(--neon-blue); opacity: 0.6; z-index: 10; }
+    .hud-br { position: absolute; bottom: 8px; right: 10px; font-size: 0.65rem; color: var(--neon-blue); opacity: 0.6; z-index: 10; }
+
+    .threat-banner {
+      display: none; position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+      background: rgba(255,51,102,0.15); border: 1px solid var(--neon-red);
+      color: var(--neon-red); font-size: 0.7rem; font-weight: 700;
+      padding: 5px 16px; border-radius: 999px; z-index: 20;
+      letter-spacing: 0.1em; animation: pulse 1s infinite;
+    }
+    .threat-banner.active { display: block; }
+
+    /* No camera message */
+    .no-camera {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 8px;
+      color: var(--gray-500); font-size: 0.8rem; text-align: center; padding: 20px;
+    }
+    .no-camera .icon { font-size: 2.5rem; }
+
+    /* Side panel */
+    .side-panel { display: flex; flex-direction: column; gap: 16px; }
+
+    /* Stats grid */
+    .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .stat-card {
+      background: var(--cyber-700); border-radius: 8px; padding: 12px;
+      text-align: center;
+    }
+    .stat-label { font-size: 0.6rem; color: var(--gray-500); letter-spacing: 0.12em; margin-bottom: 4px; }
+    .stat-value { font-size: 1.2rem; font-weight: 700; }
+    .green { color: var(--neon-green); }
+    .red { color: var(--neon-red); }
+    .blue { color: var(--neon-blue); }
+    .muted { color: var(--gray-400); }
+
+    /* Log panel */
+    .log-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .log-title { font-size: 0.65rem; letter-spacing: 0.12em; color: var(--gray-400); }
+    .log-count { font-size: 0.65rem; color: var(--gray-600); }
+    .log-list { overflow-y: auto; max-height: 320px; display: flex; flex-direction: column; gap: 8px; }
+    .log-empty { color: var(--gray-600); font-size: 0.75rem; text-align: center; padding: 32px 0; }
+
+    .log-entry {
+      background: var(--cyber-700); border-radius: 8px; padding: 10px 12px;
+      border: 1px solid rgba(55,65,81,0.4);
+    }
+    .log-entry-top { display: flex; justify-content: space-between; margin-bottom: 3px; }
+    .log-entry-label { font-size: 0.7rem; font-weight: 700; color: var(--neon-red); text-transform: uppercase; }
+    .log-entry-dist { font-size: 0.7rem; color: var(--neon-green); }
+    .log-entry-time { font-size: 0.65rem; color: var(--gray-500); }
+    .log-entry-dl {
+      display: inline-block; margin-top: 5px; font-size: 0.65rem;
+      color: var(--neon-blue); cursor: pointer; opacity: 0.7;
+      background: none; border: none; font-family: inherit; padding: 0;
+    }
+    .log-entry-dl:hover { opacity: 1; text-decoration: underline; }
+
+    /* Loading overlay */
+    #loading-overlay {
+      position: fixed; inset: 0; background: var(--cyber-900);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 16px; z-index: 100;
+    }
+    .loader-title { font-size: 1.4rem; font-weight: 700; color: var(--neon-blue); letter-spacing: 0.15em; }
+    .loader-sub { font-size: 0.75rem; color: var(--gray-500); letter-spacing: 0.1em; }
+    .loader-bar-wrap { width: 260px; height: 3px; background: var(--cyber-700); border-radius: 2px; overflow: hidden; }
+    .loader-bar { height: 100%; width: 30%; background: var(--neon-blue); border-radius: 2px; animation: loading 1.4s ease-in-out infinite; }
+    .loader-status { font-size: 0.7rem; color: var(--neon-green); }
+
+    @keyframes loading {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(400%); }
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+
+    /* Scrollbar */
+    .log-list::-webkit-scrollbar { width: 4px; }
+    .log-list::-webkit-scrollbar-track { background: var(--cyber-800); }
+    .log-list::-webkit-scrollbar-thumb { background: var(--cyber-700); border-radius: 2px; }
+
+    /* Voice panel */
+    .voice-panel { display: flex; flex-direction: column; gap: 10px; }
+    .voice-row { display: flex; align-items: center; gap: 10px; }
+
+    .mic-btn {
+      display: flex; align-items: center; gap: 8px;
+      background: var(--cyber-700); border: 1px solid var(--gray-600);
+      color: var(--gray-400); font-family: inherit; font-size: 0.7rem;
+      padding: 8px 14px; border-radius: 8px; cursor: pointer;
+      transition: all 0.2s; letter-spacing: 0.08em; flex-shrink: 0;
+    }
+    .mic-btn:hover { border-color: var(--neon-blue); color: var(--neon-blue); }
+    .mic-btn.listening {
+      border-color: var(--neon-green); color: var(--neon-green);
+      box-shadow: 0 0 10px rgba(0,255,136,0.25);
+      animation: pulse 1.2s infinite;
+    }
+    .mic-btn.listening .mic-icon { animation: none; }
+
+    .voice-mute-btn {
+      background: var(--cyber-700); border: 1px solid var(--gray-600);
+      color: var(--gray-400); font-family: inherit; font-size: 0.7rem;
+      padding: 8px 12px; border-radius: 8px; cursor: pointer;
+      transition: all 0.2s; letter-spacing: 0.08em;
+    }
+    .voice-mute-btn:hover { border-color: var(--neon-red); color: var(--neon-red); }
+    .voice-mute-btn.muted { border-color: var(--neon-red); color: var(--neon-red); }
+
+    .voice-status {
+      font-size: 0.65rem; color: var(--gray-600); letter-spacing: 0.06em;
+      min-height: 16px; transition: color 0.3s;
+    }
+    .voice-status.active { color: var(--neon-green); }
+    .voice-status.error  { color: var(--neon-red); }
+
+    /* Command toast */
+    #cmd-toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px);
+      background: var(--cyber-800); border: 1px solid var(--neon-blue);
+      color: var(--neon-blue); font-size: 0.75rem; padding: 8px 20px;
+      border-radius: 999px; z-index: 200; opacity: 0;
+      transition: opacity 0.25s, transform 0.25s;
+      pointer-events: none; letter-spacing: 0.08em;
+      box-shadow: 0 0 16px rgba(0,212,255,0.2);
+    }
+    #cmd-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* Waveform bars */
+    .waveform { display: flex; align-items: center; gap: 2px; height: 16px; }
+    .waveform span {
+      display: inline-block; width: 3px; background: var(--neon-green);
+      border-radius: 2px; animation: wave 0.8s ease-in-out infinite;
+    }
+    .waveform span:nth-child(2) { animation-delay: 0.1s; }
+    .waveform span:nth-child(3) { animation-delay: 0.2s; }
+    .waveform span:nth-child(4) { animation-delay: 0.3s; }
+    .waveform span:nth-child(5) { animation-delay: 0.15s; }
+    @keyframes wave {
+      0%,100% { height: 4px; } 50% { height: 14px; }
+    }
+
+    .commands-hint {
+      font-size: 0.6rem; color: var(--gray-600); line-height: 1.7;
+    }
+    .commands-hint span { color: var(--neon-blue); }
+  </style>
+</head>
+<body>
+
+<!-- Loading overlay -->
+<div id="loading-overlay">
+  <div class="loader-title">⬡ NEURAL INSIGHT PRO</div>
+  <div class="loader-sub">Initializing AI Security System</div>
+  <div class="loader-bar-wrap"><div class="loader-bar"></div></div>
+  <div class="loader-status" id="loader-status">Loading TensorFlow model...</div>
+</div>
+
+<div class="app">
+  <!-- Header -->
+  <header>
+    <div>
+      <h1>⬡ Neural Insight Pro</h1>
+      <p>AI Security System — Real-Time Object Detection</p>
+    </div>
+    <div class="header-right">
+      <span class="rec-indicator" id="rec-indicator">
+        <span class="rec-dot"></span> REC
+      </span>
+      <span class="badge" id="model-badge">LOADING MODEL...</span>
+    </div>
+  </header>
+
+  <!-- Main grid -->
+  <div class="main-grid">
+    <!-- Camera -->
+    <div class="panel camera-wrap" id="camera-wrap">
+      <div class="scan-line"></div>
+      <div class="no-camera" id="no-camera">
+        <div class="icon">📷</div>
+        <div>Requesting camera access...</div>
+        <div style="font-size:0.65rem;color:var(--gray-600)">Please allow camera permission</div>
+      </div>
+      <video id="video" autoplay muted playsinline></video>
+      <canvas id="canvas"></canvas>
+      <div class="hud-tl">LIVE FEED</div>
+      <div class="hud-br" id="obj-count">0 OBJECTS</div>
+      <div class="threat-banner" id="threat-banner">⚠ THREAT DETECTED — RECORDING</div>
+    </div>
+
+    <!-- Side panel -->
+    <div class="side-panel">
+      <!-- Stats -->
+      <div class="panel">
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-label">HUMANS</div>
+            <div class="stat-value green" id="stat-humans">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">OBJECTS</div>
+            <div class="stat-value blue" id="stat-objects">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">CLOSEST</div>
+            <div class="stat-value green" id="stat-closest">—</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">STATUS</div>
+            <div class="stat-value muted" id="stat-status">MONITORING</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Logs -->
+      <div class="panel" style="flex:1">
+        <div class="log-header">
+          <span class="log-title">SECURITY LOGS</span>
+          <span class="log-count" id="log-count">0 events</span>
+        </div>
+        <div class="log-list" id="log-list">
+          <div class="log-empty">No events recorded</div>
+        </div>
+      </div>
+
+      <!-- Voice Control -->
+      <div class="panel voice-panel">
+        <div class="log-header" style="margin-bottom:8px">
+          <span class="log-title">VOICE CONTROL</span>
+          <span id="voice-support" class="log-count">checking...</span>
+        </div>
+        <div class="voice-row">
+          <button class="mic-btn" id="mic-btn" onclick="toggleListening()">
+            <span id="mic-icon">🎤</span>
+            <span id="mic-label">START LISTENING</span>
+          </button>
+          <button class="voice-mute-btn" id="mute-btn" onclick="toggleMute()" title="Mute voice alerts">🔊</button>
+        </div>
+        <div class="voice-row">
+          <div class="voice-status" id="voice-status">Voice commands ready</div>
+          <div class="waveform" id="waveform" style="display:none">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+        <div class="commands-hint">
+          Say: <span>"mute"</span> · <span>"unmute"</span> · <span>"clear logs"</span><br/>
+          <span>"start recording"</span> · <span>"stop recording"</span><br/>
+          <span>"status"</span> · <span>"how many people"</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Command toast -->
+<div id="cmd-toast"></div>
+
+<script>
+// ─── Constants ───────────────────────────────────────────────────────────────
+const THREAT_DIST  = 3.0;
+const RECORD_MS    = 8000;
+const FOCAL_LEN    = 600;
+const MIN_SCORE    = 0.35;  // show detections above 35% confidence
+const OBJ_HEIGHTS  = { person:1.7, car:1.5, truck:2.5, bus:3.0, bicycle:1.0, motorcycle:1.1,
+                       dog:0.6, cat:0.3, chair:0.9, bottle:0.25, laptop:0.03,
+                       'cell phone':0.14, book:0.22, cup:0.12, backpack:0.5 };
+// Per-class color palette
+const CLASS_COLORS = {
+  person:'#ff3366', car:'#00d4ff', truck:'#ff9500', bus:'#ff9500',
+  bicycle:'#a78bfa', motorcycle:'#a78bfa', dog:'#34d399', cat:'#34d399',
+  chair:'#fbbf24', bottle:'#6ee7b7', laptop:'#38bdf8', 'cell phone':'#38bdf8',
+  book:'#c084fc', cup:'#6ee7b7', backpack:'#fb923c',
+};
+
+// ─── State ───────────────────────────────────────────────────────────────────
+let model       = null;
+let stream      = null;
+let recorder    = null;
+let isRecording = false;
+let logs        = [];
+let detecting   = false;
+
+// ─── DOM refs ────────────────────────────────────────────────────────────────
+const video        = document.getElementById('video');
+const canvas       = document.getElementById('canvas');
+const ctx          = canvas.getContext('2d');
+const overlay      = document.getElementById('loading-overlay');
+const loaderStatus = document.getElementById('loader-status');
+const modelBadge   = document.getElementById('model-badge');
+const recIndicator = document.getElementById('rec-indicator');
+const cameraWrap   = document.getElementById('camera-wrap');
+const noCamera     = document.getElementById('no-camera');
+const threatBanner = document.getElementById('threat-banner');
+const objCount     = document.getElementById('obj-count');
+const statHumans   = document.getElementById('stat-humans');
+const statObjects  = document.getElementById('stat-objects');
+const statClosest  = document.getElementById('stat-closest');
+const statStatus   = document.getElementById('stat-status');
+const logList      = document.getElementById('log-list');
+const logCount     = document.getElementById('log-count');
+
+// ─── Distance estimator ──────────────────────────────────────────────────────
+function estimateDist(label, boxH) {
+  const h = OBJ_HEIGHTS[label] || 1.0;
+  return boxH > 0 ? parseFloat(((h * FOCAL_LEN) / boxH).toFixed(1)) : 0;
+}
+
+// ─── IndexedDB ───────────────────────────────────────────────────────────────
+function openDB() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('NeuralInsightPro', 1);
+    r.onupgradeneeded = () => {
+      if (!r.result.objectStoreNames.contains('logs'))   r.result.createObjectStore('logs',   { keyPath: 'id' });
+      if (!r.result.objectStoreNames.contains('videos')) r.result.createObjectStore('videos', { keyPath: 'id' });
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror   = () => rej(r.error);
+  });
+}
+
+async function dbPut(store, obj) {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).put(obj);
+    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+  });
+}
+
+async function dbGetAll(store) {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readonly');
+    const r  = tx.objectStore(store).getAll();
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+
+async function dbGet(store, id) {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readonly');
+    const r  = tx.objectStore(store).get(id);
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+
+// ─── UUID ────────────────────────────────────────────────────────────────────
+function uuid() {
+  return ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c =>
+    (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+}
+
+// ─── UI helpers ──────────────────────────────────────────────────────────────
+function setThreat(on) {
+  cameraWrap.classList.toggle('threat', on);
+  threatBanner.classList.toggle('active', on);
+}
+
+function setRecording(on) {
+  isRecording = on;
+  recIndicator.classList.toggle('active', on);
+  statStatus.textContent  = on ? 'RECORDING' : 'MONITORING';
+  statStatus.className    = 'stat-value ' + (on ? 'red' : 'muted');
+}
+
+function renderLogs() {
+  logCount.textContent = logs.length + ' events';
+  if (!logs.length) {
+    logList.innerHTML = '<div class="log-empty">No events recorded</div>';
+    return;
+  }
+  logList.innerHTML = logs.map(l => `
+    <div class="log-entry">
+      <div class="log-entry-top">
+        <span class="log-entry-label">${l.label}</span>
+        <span class="log-entry-dist">${l.distance}m</span>
+      </div>
+      <div class="log-entry-time">${new Date(l.timestamp).toLocaleTimeString()}</div>
+      ${l.videoId ? `<button class="log-entry-dl" onclick="downloadClip('${l.videoId}','${l.timestamp}')">↓ Download clip</button>` : ''}
+    </div>
+  `).join('');
+}
+
+async function downloadClip(videoId, ts) {
+  const rec = await dbGet('videos', videoId);
+  if (!rec) return;
+  const url = URL.createObjectURL(rec.blob);
+  const a   = document.createElement('a');
+  a.href = url; a.download = `security-${ts}.webm`; a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ─── Drawing ─────────────────────────────────────────────────────────────────
+function drawDetections(preds) {
+  // Match canvas resolution to actual video pixels
+  const vw = video.videoWidth  || 640;
+  const vh = video.videoHeight || 480;
+  canvas.width  = vw;
+  canvas.height = vh;
+  ctx.clearRect(0, 0, vw, vh);
+
+  // Scale factor: video pixels → canvas display pixels
+  const scaleX = vw / vw; // always 1 — canvas IS the video size
+  const scaleY = vh / vh;
+
+  preds.forEach(p => {
+    const [x, y, w, h] = p.bbox;
+    const color = CLASS_COLORS[p.class] || '#00d4ff';
+    const cs    = 14;
+    const dist  = estimateDist(p.class, h);
+
+    // Glow shadow
+    ctx.shadowColor = color;
+    ctx.shadowBlur  = 8;
+
+    // Box
+    ctx.strokeStyle = color; ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+
+    // Corner accents
+    ctx.lineWidth = 3;
+    [[x,y,1,1],[x+w,y,-1,1],[x,y+h,1,-1],[x+w,y+h,-1,-1]].forEach(([cx,cy,dx,dy]) => {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy); ctx.lineTo(cx + dx*cs, cy);
+      ctx.moveTo(cx, cy); ctx.lineTo(cx, cy + dy*cs);
+      ctx.stroke();
+    });
+
+    ctx.shadowBlur = 0;
+
+    // Confidence bar (thin strip below top edge)
+    const barW = w * p.score;
+    ctx.fillStyle = color + '55';
+    ctx.fillRect(x, y + h - 4, w, 4);
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y + h - 4, barW, 4);
+
+    // Label background
+    const label = `${p.class}  ${(p.score*100).toFixed(0)}%  ${dist}m`;
+    ctx.font = 'bold 11px JetBrains Mono, monospace';
+    const tw = ctx.measureText(label).width;
+    const lx = Math.max(0, x);
+    const ly = y > 20 ? y - 20 : y + h + 2;
+    ctx.fillStyle = color + 'cc';
+    ctx.beginPath();
+    ctx.roundRect(lx, ly, tw + 10, 18, 3);
+    ctx.fill();
+    ctx.fillStyle = '#000';
+    ctx.fillText(label, lx + 5, ly + 13);
+  });
+}
+
+// ─── Object alert messages ────────────────────────────────────────────────────
+const ALERT_MSGS = {
+  person:       (d) => `Warning! Person detected at ${d} meters.`,
+  car:          (d) => `Alert! A car detected at ${d} meters.`,
+  truck:        (d) => `Alert! A truck detected at ${d} meters.`,
+  bus:          (d) => `Alert! A bus detected at ${d} meters.`,
+  motorcycle:   (d) => `Alert! Motorcycle detected at ${d} meters.`,
+  bicycle:      (d) => `Bicycle detected at ${d} meters.`,
+  dog:          (d) => `Dog detected at ${d} meters.`,
+  cat:          (d) => `Cat detected at ${d} meters.`,
+  backpack:     (d) => `Backpack detected at ${d} meters.`,
+  'cell phone': (d) => `Cell phone detected in frame.`,
+  laptop:       (d) => `Laptop detected in frame.`,
+  knife:        (d) => `Warning! Knife detected at ${d} meters.`,
+  scissors:     (d) => `Scissors detected in frame.`,
+};
+
+// ─── Stats update ─────────────────────────────────────────────────────────────
+function updateStats(preds) {
+  currentPreds = preds;
+
+  const humans  = preds.filter(p => p.class === 'person');
+  const dists   = humans.map(p => estimateDist(p.class, p.bbox[3]));
+  const closest = dists.length ? Math.min(...dists) : null;
+  const threat  = closest !== null && closest <= THREAT_DIST;
+
+  statHumans.textContent  = humans.length;
+  statHumans.className    = 'stat-value ' + (threat ? 'red' : 'green');
+  statObjects.textContent = preds.length;
+  objCount.textContent    = preds.length + ' OBJECT' + (preds.length !== 1 ? 'S' : '');
+
+  if (closest !== null) {
+    statClosest.textContent = closest + 'm';
+    statClosest.className   = 'stat-value ' + (closest <= THREAT_DIST ? 'red' : 'green');
+  } else {
+    statClosest.textContent = '—';
+    statClosest.className   = 'stat-value green';
+  }
+
+  setThreat(threat);
+
+  // ── Voice alerts for every detected object ──────────────────────────────
+  const currentClasses = new Set(preds.map(p => p.class));
+
+  preds.forEach(p => {
+    const dist    = estimateDist(p.class, p.bbox[3]);
+    const msgFn   = ALERT_MSGS[p.class];
+    const isNew   = !prevClasses.has(p.class); // just entered the frame
+
+    if (msgFn) {
+      if (isNew) {
+        // New object — speak immediately (bypass cooldown once)
+        alertCooldowns[p.class] = 0;
+      }
+      speakAlert(p.class, msgFn(dist));
+    }
+  });
+
+  prevClasses = currentClasses;
+
+  // ── Threat recording (person within 3m) ─────────────────────────────────
+  if (threat && !isRecording) {
+    startRecording({ label: 'person', distance: closest });
+  }
+}
+
+// ─── Recording ───────────────────────────────────────────────────────────────
+function startRecording(trigger) {
+  if (!stream) return;
+  const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+    ? 'video/webm;codecs=vp9' : 'video/webm';
+
+  recorder = new MediaRecorder(stream, { mimeType: mime });
+  const chunks = [];
+
+  recorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+  recorder.onstop = async () => {
+    setRecording(false);
+    const blob    = new Blob(chunks, { type: 'video/webm' });
+    const videoId = uuid();
+    const ts      = new Date().toISOString();
+
+    try { await dbPut('videos', { id: videoId, blob, timestamp: ts }); } catch(e) {}
+
+    const entry = { id: uuid(), timestamp: ts, label: trigger.label, distance: trigger.distance, videoId };
+    logs.unshift(entry);
+    if (logs.length > 50) logs.pop();
+    renderLogs();
+
+    try { await dbPut('logs', { id: entry.id, timestamp: ts, objectType: trigger.label, distance: trigger.distance, videoId }); } catch(e) {}
+  };
+
+  recorder.start(1000);
+  setRecording(true);
+  setTimeout(() => { if (recorder?.state === 'recording') recorder.stop(); }, RECORD_MS);
+}
+
+// ─── Detection loop ──────────────────────────────────────────────────────────
+function detectionLoop() {
+  if (!detecting && video.readyState === 4 && model) {
+    detecting = true;
+    // maxNumBoxes:20 catches more objects; score threshold filters noise
+    model.detect(video, 20, MIN_SCORE).then(preds => {
+      drawDetections(preds);
+      updateStats(preds);
+      detecting = false;
+    }).catch(() => { detecting = false; });
+  }
+  requestAnimationFrame(detectionLoop);
+}
+
+// ─── Voice Engine ────────────────────────────────────────────────────────────
+const synth        = window.speechSynthesis;
+let voiceMuted     = false;
+let recognition    = null;
+let isListening    = false;
+let currentPreds   = [];
+
+// Per-class cooldown tracker — each object class has its own last-spoken time
+const alertCooldowns = {};   // { 'car': timestamp, 'dog': timestamp, ... }
+const ALERT_COOLDOWN = 8000; // 8s per class before repeating same alert
+// Track which classes are currently in frame to detect NEW arrivals
+let prevClasses = new Set();
+
+// DOM refs for voice
+const micBtn       = document.getElementById('mic-btn');
+const micLabel     = document.getElementById('mic-label');
+const micIcon      = document.getElementById('mic-icon');
+const muteBtn      = document.getElementById('mute-btn');
+const voiceStatus  = document.getElementById('voice-status');
+const waveform     = document.getElementById('waveform');
+const voiceSupport = document.getElementById('voice-support');
+const cmdToast     = document.getElementById('cmd-toast');
+
+// ── Speech Synthesis ─────────────────────────────────────────────────────
+function speak(text, priority) {
+  if (voiceMuted) return;
+  const utt  = new SpeechSynthesisUtterance(text);
+  utt.rate   = 1.05;
+  utt.pitch  = 0.9;
+  utt.volume = 1;
+  const voices = synth.getVoices();
+  const pick   = voices.find(v => v.lang === 'en-US' && v.name.includes('Google'))
+               || voices.find(v => v.lang.startsWith('en'));
+  if (pick) utt.voice = pick;
+  if (priority) synth.cancel(); // priority alerts interrupt current speech
+  synth.speak(utt);
+}
+
+// Speak alert for a specific class — respects per-class cooldown
+function speakAlert(cls, text) {
+  if (voiceMuted) return;
+  const now  = Date.now();
+  const last = alertCooldowns[cls] || 0;
+  if (now - last < ALERT_COOLDOWN) return;
+  alertCooldowns[cls] = now;
+  speak(text, false);
+}
+
+function toggleMute() {
+  voiceMuted = !voiceMuted;
+  muteBtn.textContent = voiceMuted ? '🔇' : '🔊';
+  muteBtn.classList.toggle('muted', voiceMuted);
+  showToast(voiceMuted ? 'Voice alerts muted' : 'Voice alerts enabled');
+  if (!voiceMuted) speak('Voice alerts enabled', true);
+}
+
+// ── Speech Recognition (commands) ────────────────────────────────────────
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+if (SpeechRecognition) {
+  voiceSupport.textContent = 'supported';
+  voiceSupport.style.color = 'var(--neon-green)';
+  recognition = new SpeechRecognition();
+  recognition.continuous   = true;
+  recognition.interimResults = false;
+  recognition.lang         = 'en-US';
+
+  recognition.onresult = e => {
+    const transcript = e.results[e.results.length - 1][0].transcript.trim().toLowerCase();
+    handleCommand(transcript);
+  };
+
+  recognition.onstart = () => {
+    isListening = true;
+    micBtn.classList.add('listening');
+    micLabel.textContent = 'LISTENING...';
+    micIcon.textContent  = '🎙️';
+    voiceStatus.textContent = 'Listening for commands...';
+    voiceStatus.className   = 'voice-status active';
+    waveform.style.display  = 'flex';
+  };
+
+  recognition.onend = () => {
+    // auto-restart if still supposed to be listening
+    if (isListening) { try { recognition.start(); } catch(e) {} }
+    else {
+      micBtn.classList.remove('listening');
+      micLabel.textContent    = 'START LISTENING';
+      micIcon.textContent     = '🎤';
+      voiceStatus.textContent = 'Voice commands paused';
+      voiceStatus.className   = 'voice-status';
+      waveform.style.display  = 'none';
+    }
+  };
+
+  recognition.onerror = e => {
+    if (e.error === 'no-speech') return; // ignore silence
+    voiceStatus.textContent = 'Mic error: ' + e.error;
+    voiceStatus.className   = 'voice-status error';
+  };
+} else {
+  voiceSupport.textContent = 'not supported';
+  voiceSupport.style.color = 'var(--neon-red)';
+  if (micBtn) micBtn.disabled = true;
+}
+
+function toggleListening() {
+  if (!recognition) return;
+  if (isListening) {
+    isListening = false;
+    recognition.stop();
+  } else {
+    isListening = true;
+    try { recognition.start(); } catch(e) {}
+  }
+}
+
+// ── Command handler ───────────────────────────────────────────────────────
+function handleCommand(text) {
+  voiceStatus.textContent = '"' + text + '"';
+  voiceStatus.className   = 'voice-status active';
+
+  if (text.includes('mute') && !text.includes('unmute')) {
+    voiceMuted = true;
+    muteBtn.classList.add('muted');
+    muteBtn.textContent = '🔇';
+    showToast('🔇 Voice alerts muted');
+
+  } else if (text.includes('unmute') || text.includes('un mute')) {
+    voiceMuted = false;
+    muteBtn.classList.remove('muted');
+    muteBtn.textContent = '🔊';
+    showToast('🔊 Voice alerts enabled');
+    speak('Voice alerts enabled', true);
+
+  } else if (text.includes('clear log') || text.includes('clear logs') || text.includes('delete logs')) {
+    logs = [];
+    renderLogs();
+    showToast('🗑 Logs cleared');
+    speak('Security logs cleared', true);
+
+  } else if (text.includes('start record')) {
+    if (!isRecording && currentPreds.length) {
+      const humans = currentPreds.filter(p => p.class === 'person');
+      const trigger = humans.length
+        ? { label: 'person', distance: estimateDist('person', humans[0].bbox[3]) }
+        : { label: currentPreds[0].class, distance: estimateDist(currentPreds[0].class, currentPreds[0].bbox[3]) };
+      startRecording(trigger);
+      showToast('⏺ Recording started');
+      speak('Recording started', true);
+    } else if (isRecording) {
+      showToast('Already recording');
+    } else {
+      showToast('Nothing to record');
+      speak('No objects detected to record', true);
+    }
+
+  } else if (text.includes('stop record')) {
+    if (isRecording && recorder?.state === 'recording') {
+      recorder.stop();
+      showToast('⏹ Recording stopped');
+      speak('Recording stopped', true);
+    }
+
+  } else if (text.includes('status') || text.includes('report')) {
+    const humans  = currentPreds.filter(p => p.class === 'person').length;
+    const objects = currentPreds.length;
+    const msg = objects === 0
+      ? 'No objects detected. System is monitoring.'
+      : `Detected ${objects} object${objects !== 1 ? 's' : ''}, including ${humans} person${humans !== 1 ? 's' : ''}.`;
+    speak(msg, true);
+    showToast('📊 ' + msg);
+
+  } else if (text.includes('how many people') || text.includes('how many persons') || text.includes('count people')) {
+    const humans = currentPreds.filter(p => p.class === 'person').length;
+    const msg = humans === 0 ? 'No people detected.' : `${humans} person${humans !== 1 ? 's' : ''} detected.`;
+    speak(msg, true);
+    showToast('👤 ' + msg);
+
+  } else if (text.includes('distance') || text.includes('how far') || text.includes('closest')) {
+    const humans = currentPreds.filter(p => p.class === 'person');
+    if (humans.length) {
+      const d = Math.min(...humans.map(p => estimateDist('person', p.bbox[3])));
+      speak(`Closest person is ${d} meters away.`, true);
+      showToast(`📏 Closest: ${d}m`);
+    } else {
+      speak('No people in frame.', true);
+      showToast('No people detected');
+    }
+
+  } else {
+    showToast('❓ Unknown: "' + text + '"');
+  }
+}
+
+// ── Toast helper ──────────────────────────────────────────────────────────
+let toastTimer = null;
+function showToast(msg) {
+  cmdToast.textContent = msg;
+  cmdToast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => cmdToast.classList.remove('show'), 2800);
+}
+
+// ─── Init ────────────────────────────────────────────────────────────────────
+async function init() {
+  // Load persisted logs
+  try {
+    const stored = await dbGetAll('logs');
+    logs = stored.reverse().slice(0, 50).map(l => ({
+      id: l.id, timestamp: l.timestamp, label: l.objectType,
+      distance: l.distance, videoId: l.videoId
+    }));
+    renderLogs();
+  } catch(e) {}
+
+  // Camera
+  loaderStatus.textContent = 'Requesting camera access...';
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width:1280, height:720 }, audio: false });
+    video.srcObject = stream;
+    await video.play();
+    noCamera.style.display = 'none';
+  } catch(e) {
+    noCamera.innerHTML = '<div class="icon">🚫</div><div>Camera access denied</div><div style="font-size:0.65rem;color:var(--gray-600)">Please allow camera in browser settings</div>';
+    loaderStatus.textContent = 'Camera access denied';
+  }
+
+  // Load model — mobilenet_v2 is significantly more accurate than lite version
+  loaderStatus.textContent = 'Loading COCO-SSD model (high accuracy)...';
+  try {
+    model = await cocoSsd.load({ base: 'mobilenet_v2' });
+    modelBadge.textContent = 'MODEL READY';
+    modelBadge.classList.add('ready');
+    loaderStatus.textContent = 'Model loaded! Starting detection...';
+    setTimeout(() => { overlay.style.display = 'none'; }, 600);
+    detectionLoop();
+  } catch(e) {
+    loaderStatus.textContent = 'Failed to load model: ' + e.message;
+  }
+}
+
+init();
+</script>
+</body>
+</html>

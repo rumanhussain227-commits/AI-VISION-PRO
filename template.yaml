@@ -1,0 +1,120 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Neural Insight Pro — Zero-cost security backend
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Timeout: 10
+    MemorySize: 128
+
+Resources:
+  # S3 bucket for security video logs
+  SecurityVideosBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "neural-insight-videos-${AWS::AccountId}"
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ["*"]
+            AllowedMethods: [GET, PUT, POST]
+            AllowedOrigins: ["*"]
+            MaxAge: 3000
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOldVideos
+            Status: Enabled
+            ExpirationInDays: 30  # auto-delete after 30 days to stay free
+
+  # DynamoDB table — on-demand billing (pay per request, free tier: 25 WCU/RCU)
+  DetectionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: SecurityDetections
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  # Lambda function
+  SecurityLoggerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: amplify/backend/function/securityLogger/src/
+      Handler: index.handler
+      Environment:
+        Variables:
+          DETECTIONS_TABLE: !Ref DetectionsTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DetectionsTable
+      Events:
+        LogEvent:
+          Type: Api
+          Properties:
+            Path: /log
+            Method: post
+            RestApiId: !Ref SecurityApi
+
+  SecurityApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      Cors:
+        AllowMethods: "'POST,OPTIONS'"
+        AllowHeaders: "'Content-Type'"
+        AllowOrigin: "'*'"
+
+  # Cognito Identity Pool for unauthenticated S3 access
+  IdentityPool:
+    Type: AWS::Cognito::IdentityPool
+    Properties:
+      IdentityPoolName: NeuralInsightPool
+      AllowUnauthenticatedIdentities: true
+
+  UnauthRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: cognito-identity.amazonaws.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "cognito-identity.amazonaws.com:aud": !Ref IdentityPool
+              "ForAnyValue:StringLike":
+                "cognito-identity.amazonaws.com:amr": unauthenticated
+      Policies:
+        - PolicyName: S3UploadPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:PutObject", "s3:GetObject"]
+                Resource: !Sub "${SecurityVideosBucket.Arn}/security-logs/*"
+
+  IdentityPoolRoleAttachment:
+    Type: AWS::Cognito::IdentityPoolRoleAttachment
+    Properties:
+      IdentityPoolId: !Ref IdentityPool
+      Roles:
+        unauthenticated: !GetAtt UnauthRole.Arn
+
+Outputs:
+  ApiEndpoint:
+    Value: !Sub "https://${SecurityApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+  BucketName:
+    Value: !Ref SecurityVideosBucket
+  IdentityPoolId:
+    Value: !Ref IdentityPool
+  TableName:
+    Value: !Ref DetectionsTable
